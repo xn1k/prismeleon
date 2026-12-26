@@ -1,0 +1,16 @@
+{
+ "name": "Prismeleon",
+ "short_name": "Prismeleon",
+ "start_url": "./",
+ "display": "fullscreen",
+ "orientation": "landscape",
+ "background_color": "#121217",
+ "theme_color": "#121217",
+ "icons": [
+  {
+   "src": "icon_192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  }
+ ]
+}
