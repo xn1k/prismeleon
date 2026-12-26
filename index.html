@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
+<meta name="description" content="A chameleon wizard absorbs and mixes colors to bring a gray world back to life.">
+<meta name="theme-color" content="#121217">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta property="og:title" content="Prismeleon">
+<meta property="og:description" content="A chameleon wizard absorbs and mixes colors to bring a gray world back to life.">
+<title>Prismeleon</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+<style>
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { background: #121217; color: #e8e8ee; overflow: hidden; touch-action: none; font: 18px/1.4 system-ui, sans-serif; }
+#canvas { display: block; outline: none; }
+#start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  background: #121217 url(back.png) center / cover; image-rendering: pixelated; text-align: center; }
+#start img { width: min(80vw, 620px); max-height: 45vh; object-fit: contain; image-rendering: pixelated; }
+#play { font: 600 24px system-ui, sans-serif; color: #fff; background: #4a4d59; border: 3px solid #121217; outline: 3px solid #a9adba;
+  padding: 12px 52px; cursor: pointer; }
+#play:hover, #play:focus-visible { outline-color: #ffe27a; }
+#bar { width: min(70vw, 420px); height: 18px; background: #121217; border: 3px solid #a9adba; }
+#fill { width: 0; height: 100%; background: linear-gradient(90deg, #e8404c, #f89838, #f8dc48, #58c858, #48a0f0, #9858e0) 0 0 / min(70vw, 420px) 100%; }
+#note { background: #121217d8; padding: 6px 14px; max-width: 80vw; white-space: pre-line; }
+#turn { display: none; }
+/* What notches and camera holes cover, read by SafeArea in the game. */
+#insets { position: fixed; visibility: hidden; pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+[hidden] { display: none !important; }
+@media (pointer: coarse) and (max-aspect-ratio: 3/4) { #turn { display: block; } }
+</style>
+</head>
+<body>
+<canvas id="canvas">Your browser does not support the canvas tag.</canvas>
+<noscript>Prismeleon needs JavaScript.</noscript>
+<div id="insets"></div>
+<div id="start">
+<img src="logo.png" alt="Prismeleon">
+<div id="bar"><div id="fill"></div></div>
+<button id="play" hidden>Play</button>
+<div id="note">Loading...</div>
+<div id="turn">Turn your phone sideways for a better view.</div>
+</div>
+<script src="index.js"></script>
+<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":49300556,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+// In CSS pixels: top, right, bottom, left.
+function prismeleonInsets() {
+	const css = getComputedStyle(document.getElementById('insets'));
+	return [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(parseFloat).join(',');
+}
+// The game scales in whole steps from 480 pixels across. Held upright, a phone with fewer than 960 would get tiny
+// menus, so it draws 960 and lets the browser shrink them.
+(function () {
+	const native = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+	if (!native || !native.get || !native.configurable || !matchMedia('(pointer: coarse)').matches) return;
+	Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => {
+		const ratio = native.get.call(window);
+		return innerHeight > innerWidth && innerWidth * ratio < 960 ? 960.5 / innerWidth : ratio;
+	} });
+}());
+// The unfinished run. localStorage may be missing or full, then the run is just not kept.
+function prismeleonKeepRun(text) {
+	try { if (text) localStorage.setItem('prismeleon_run', text); else localStorage.removeItem('prismeleon_run'); } catch (problem) { console.warn(problem); }
+}
+function prismeleonReadRun() {
+	try { return localStorage.getItem('prismeleon_run') || ''; } catch (problem) { return ''; }
+}
+// The game sets prismeleonHidden during a run. A hidden page gets no more frames and may be closed any time.
+function hidden() { if (window.prismeleonHidden && document.visibilityState === 'hidden') window.prismeleonHidden(); }
+document.addEventListener('visibilitychange', hidden);
+window.addEventListener('pagehide', () => { if (window.prismeleonHidden) window.prismeleonHidden(); });
+// Phones may take the graphics away from a hidden page. The run is saved, so loading the page again brings it back.
+window.addEventListener('webglcontextlost', (event) => { event.stopImmediatePropagation(); location.reload(); }, true);
+(function () {
+	const byId = (id) => document.getElementById(id);
+	const pack = GODOT_CONFIG.mainPack || GODOT_CONFIG.executable + '.pck';
+	const phone = matchMedia('(pointer: coarse)').matches;
+
+	function fail(problem) {
+		console.error(problem);
+		byId('start').hidden = false;
+		byId('bar').hidden = byId('play').hidden = true;
+		byId('note').hidden = false;
+		byId('note').textContent = 'The game could not start.\n' + (problem && problem.message ? problem.message : problem);
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: false });
+	if (missing.length) {
+		fail('This browser lacks something the game needs:\n' + missing.join('\n'));
+		return;
+	}
+	const engine = new Engine(Object.assign({}, GODOT_CONFIG, {
+		onProgress: (now, all) => { if (all > 0) byId('fill').style.width = Math.min(100, 100 * now / all) + '%'; },
+	}));
+	Promise.all([engine.init(GODOT_CONFIG.executable), engine.preloadFile(pack, pack)]).then(() => {
+		byId('bar').hidden = byId('note').hidden = true;
+		if (prismeleonReadRun()) byId('play').textContent = 'Continue';
+		byId('play').hidden = false;
+		byId('play').focus();
+	}, fail);
+
+	// Browsers only allow sound and a full screen after a tap, so the game starts with one.
+	byId('play').addEventListener('click', () => {
+		byId('play').hidden = true;
+		byId('note').hidden = false;
+		byId('note').textContent = 'Starting...';
+		const page = document.documentElement;
+		if (phone && page.requestFullscreen) {
+			page.requestFullscreen({ navigationUI: 'hide' })
+				.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {});
+		}
+		engine.start({ args: ['--main-pack', pack].concat(GODOT_CONFIG.args || []) }).then(() => {
+			byId('start').remove();
+			// iPhones may leave a strip above a home-screen app after turning (WebKit bug 298405). It shows this color,
+			// so make it the gray of the meadow instead of black.
+			document.documentElement.style.background = document.body.style.background = '#474747';
+			byId('canvas').focus();
+		}, fail);
+	});
+}());
+</script>
+</body>
+</html>
+
